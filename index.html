@@ -308,13 +308,21 @@ function bossStep(s,t){
   if(v==='mk2'&&s%64===32)whistle(t);               // steam scream
 }
 /* --- track: STAR-SPANGLED BASSDROP (public-domain melody, original synth arrangement) --- */
-const ANTHEM=[7,4,0,4,7,12,null,16, 14,12,4,6,7,null,null,null,
-              7,7,16,14,12,11,null,9, 11,12,12,7,4,0,null,null];
+/* melody encoded as [semitone,duration-in-16ths] pairs, 3/4 phrasing with the
+   dotted pickups intact: G.E | C E G | C' E'.D' | C' E.F# | G ~ G.G | E' D' C' |
+   B A.B | C' C' G | E C  (public domain, 1814) */
+const ANTHEM_SEQ=[[7,3],[4,1],[0,4],[4,4],[7,4],[12,8],[16,3],[14,1],[12,8],[4,2],[6,2],
+                  [7,8],[7,3],[7,1],[16,4],[14,4],[12,4],[11,8],[9,3],[11,1],
+                  [12,4],[12,4],[7,4],[4,4],[0,4],[null,28]];
+const ANOTE=[],ALEN=[];
+for(const e of ANTHEM_SEQ){
+  ANOTE.push(e[0]); ALEN.push(e[1]);
+  for(let k=1;k<e[1];k++){ ANOTE.push(null); ALEN.push(0); }
+}
 function anthemStep(s,t){
-  if(s%4===0){
-    const n=ANTHEM[(s>>2)%32];
-    if(n!=null)anthemLead(E2*4*Math.pow(2,n/12),t,0.34);
-  }
+  const i=s%ANOTE.length;
+  if(ANOTE[i]!=null)
+    anthemLead(E2*4*Math.pow(2,ANOTE[i]/12),t,Math.max(0.2,ALEN[i]*stOf()*0.92));
   if(s%2===0)wob(E1,t,240+560*Math.abs(Math.sin(s*0.8))); // the wub
   if(s%8===0)kickD(t);
   if(s%16===8)snareD(t);
@@ -817,11 +825,17 @@ let P, bullets, ebul, enemies, pickups, parts, decals, boss, spawnQ;
 let line='', lineT=0, bossIntroT=0, winT=0, overT=0;
 let menuSel=0, charSel=0, introScene=0, introT=0, introRev=0, navT=0;
 const opt={music:-1, vol:7, diff:1, gore:0, crt:1};
-const CHEATS=[{seq:'UUDDLR',song:0},{seq:'LLRRUD',song:1},{seq:'DDUURL',song:2}];
+const CHEATS=[
+ {seq:'UUDDLR',type:'song',v:0,revealAt:0,      label:'SONG'},
+ {seq:'LLRRUD',type:'song',v:1,revealAt:1,      label:'SONG'},
+ {seq:'DDUURL',type:'song',v:2,revealAt:2,      label:'SONG'},
+ {seq:'RRLLUD',type:'warp',v:1,revealAt:0,      label:'WARP S2'},
+ {seq:'RLRLDU',type:'warp',v:2,revealAt:1,      label:'WARP S3'},
+ {seq:'UDUDLR',type:'wpn', v:'LIB',revealAt:'final',label:'SUPER WEAPON'}];
 const unlocked=[false,false,false];
-let cheatMode=false, cheatBuf='';
-function codeGlyphs(i){
-  return CHEATS[i].seq.split('').map(c=>({U:'\u2191',D:'\u2193',L:'\u2190',R:'\u2192'}[c])).join('');
+let cheatMode=false, cheatBuf='', startLVL=0, superArmed=false;
+function seqGlyphs(seq){
+  return seq.split('').map(c=>({U:'\u2191',D:'\u2193',L:'\u2190',R:'\u2192'}[c])).join('');
 }
 const DIFF=[
  {name:"WEENIE",             php:5, ehp:0.7, rate:1.35, bhp:260},
@@ -859,7 +873,8 @@ const INTRO=[
 ];
 
 const MENU=[
- {label:()=>"START GAME", act:()=>{ setState('charsel'); sfxPick(); }},
+ {label:()=>"START GAME"+(startLVL>0?" (SECTOR "+(startLVL+1)+")":""),
+  act:()=>{ setState('charsel'); sfxPick(); }},
  {label:()=>{
     const nm=opt.music<0?'LEVEL THEME':SONGS[opt.music].name;
     return "MUSIC: "+nm+" ("+unlocked.filter(u=>u).length+"/3 UNLOCKED)";
@@ -917,9 +932,20 @@ function updateFrontend(){
       if(cheatBuf.length>=6){
         const hit=CHEATS.findIndex(c=>c.seq===cheatBuf);
         if(hit<0){ sfxHurt(); showLine('INVALID CODE'); }
-        else if(unlocked[CHEATS[hit].song]){ sfxMenu(); showLine('ALREADY UNLOCKED'); }
-        else { unlocked[CHEATS[hit].song]=true; sfxPick();
-               showLine(SONGS[CHEATS[hit].song].name+' UNLOCKED!'); }
+        else{
+          const c=CHEATS[hit];
+          if(c.type==='song'){
+            if(unlocked[c.v]){ sfxMenu(); showLine('ALREADY UNLOCKED'); }
+            else { unlocked[c.v]=true; sfxPick(); showLine(SONGS[c.v].name+' UNLOCKED!'); }
+          }
+          if(c.type==='warp'){
+            if(c.v>=LEVELS.length){ sfxHurt(); showLine('SECTOR '+(c.v+1)+' IS STILL IN ZE SHOP'); }
+            else if(startLVL===c.v){ startLVL=0; sfxMenu(); showLine('WARP DISARMED'); }
+            else { startLVL=c.v; sfxPick(); showLine('WARP ARMED: SECTOR '+(c.v+1)); }
+          }
+          if(c.type==='wpn'){ superArmed=true; sfxPick();
+            showLine('LIBERTY BELL 9000 ARMED. IT TOLLS FOR ZEM.'); }
+        }
         cheatMode=false; cheatBuf='';
       }
       if(edge('fire')||edge('start')){ cheatMode=false; cheatBuf=''; }
@@ -988,6 +1014,15 @@ const WPN={
    const b=mkB(x,y,d[0]*sp,d[1]*sp-0.2,1); b.flame=1; b.life=20;
    b.c=Math.random()<0.5?'#ff7828':'#ffe848'; bullets.push(b);
    if(tick%3===0)blip(140,60,0.05,'sawtooth',0.05); }},
+ LIB:{name:'LIBERTY BELL 9000',cd:26,fire:(x,y,ax,ay)=>{
+   const crack=(Math.random()*8)|0;             // ze bell is cracked
+   for(let k=0;k<8;k++){
+     if(k===crack)continue;
+     const a=k*Math.PI/4;
+     const b=mkB(x,y,Math.cos(a)*3,Math.sin(a)*3,2);
+     b.pierce=1; b.c='#ffd858'; bullets.push(b);
+   }
+   if(AC)bell(660,AC.currentTime); }},
  RAIL:{name:'RAIL SPLITTER',cd:46,fire:(x,y,ax,ay)=>{
    const b=mkB(x,y,ax*7,ay*7,3); b.pierce=1; b.rail=1; b.c='#b8f0ff'; bullets.push(b);
    blip(1400,200,0.2,'sawtooth',0.16); }},
@@ -1119,9 +1154,10 @@ function loadLevel(i){
   LVL=i;
   PLATS=LEVELS[i].plats; BOSS_X=LEVELS[i].bossX; CAM_MAX=LEVELS[i].camMax;
 }
-function resetGame(){ // fresh campaign
+function resetGame(){ // fresh campaign (warp + armed super weapon honored)
   score=0; lives=3;
-  startLevel(0,'PEA');
+  const w=superArmed?'LIB':'PEA'; superArmed=false;
+  startLevel(startLVL,w);
 }
 function startLevel(i,keepWeapon){
   loadLevel(i);
@@ -1267,6 +1303,7 @@ function hurtPlayer(){
     lives--; gore(P.x+5,P.y+9);
     if(lives<0){ setState('over'); overT=0; return; }
     P.prone=false; P.h=24;
+    if(P.weapon==='LIB')P.weapon='PEA'; // ze bell tolls no more
     let rx=Math.max(cam+16,40);
     while(overGap(rx,P.w))rx+=30;
     P.x=rx; P.y=GY-P.h; P.vy=0;
@@ -2056,21 +2093,31 @@ function render(){
     txt('SECTOR '+(LVL+1)+' CLEARED',W/2,88,'#ffe848',13,'center');
     txt(curL().boss.name+': SCRAPPED',W/2,104,'#8878a8',7,'center');
     txt('SCORE: '+score,W/2,118,'#f8f8f8',9,'center');
-    if(CHEATS[LVL]){
-      txt('CHEAT CODE: '+codeGlyphs(LVL),W/2,134,'#38c848',8,'center');
-      txt('(WRITE IT DOWN, SOLDIER)',W/2,144,'#38c848',7,'center');
+    let cy=132;
+    for(const c of CHEATS){
+      const rv=(c.revealAt==='final')?(LEVELS.length-1):c.revealAt;
+      if(rv===LVL && (c.type!=='warp'||c.v<LEVELS.length)){
+        txt(c.label+' CODE: '+seqGlyphs(c.seq),W/2,cy,'#38c848',7,'center'); cy+=11;
+      }
     }
-    if(winT>50&&(tick>>4)%2)txt('PRESS FIRE FOR NEXT SECTOR',W/2,156,'#ffe848',7,'center');
+    txt('(WRITE ZEM DOWN, SOLDIER)',W/2,cy,'#38c848',7,'center');
+    if(winT>50&&(tick>>4)%2)txt('PRESS FIRE FOR NEXT SECTOR',W/2,cy+16,'#ffe848',7,'center');
   }
   if(state==='win'){
     rect(0,54,W,110,'rgba(16,16,24,0.9)');
     txt('MECHA HITLER: SCRAPPED',W/2,80,'#ffe848',13,'center');
     txt('HISTORY: SAVED',W/2,98,'#f8f8f8',9,'center');
-    txt('SCORE: '+score,W/2,114,'#f8f8f8',9,'center');
-    if(CHEATS[LVL])txt('CHEAT CODE: '+codeGlyphs(LVL)+'  (WRITE IT DOWN)',W/2,126,'#38c848',7,'center');
-    txt(CHARS[charSel].name+' WILL RETURN IN',W/2,134,'#8878a8',7,'center');
-    txt('"MOON REICH 2: ELECTRIC BOOGALOO"',W/2,144,'#8878a8',7,'center');
-    if(winT>50&&(tick>>4)%2)txt('PRESS FIRE',W/2,158,'#ffe848',7,'center');
+    txt('SCORE: '+score,W/2,110,'#f8f8f8',9,'center');
+    let wy=122;
+    for(const c of CHEATS){
+      const rv=(c.revealAt==='final')?(LEVELS.length-1):c.revealAt;
+      if(rv===LVL && (c.type!=='warp'||c.v<LEVELS.length)){
+        txt(c.label+' CODE: '+seqGlyphs(c.seq),W/2,wy,'#38c848',7,'center'); wy+=10;
+      }
+    }
+    txt(CHARS[charSel].name+' WILL RETURN IN',W/2,wy+6,'#8878a8',7,'center');
+    txt('"MOON REICH 2: ELECTRIC BOOGALOO"',W/2,wy+16,'#8878a8',7,'center');
+    if(winT>50&&(tick>>4)%2)txt('PRESS FIRE',W/2,wy+30,'#ffe848',7,'center');
   }
   cx.restore();
 }
